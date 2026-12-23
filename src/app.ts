@@ -2,6 +2,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import { rateLimit } from 'express-rate-limit';
 import authRoutes from './modules/auth/auth.route.js';
+import adminRoutes from './modules/admin/admin.route.js';
 import { sendResponse } from './utils/sendResponse.js';
 
 const app = express();
@@ -9,7 +10,10 @@ const app = express();
 app.use('/api', rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 100,
-  message: { success: false, message: 'Too many requests. Try again later.' },
+  message: {
+    success: false,
+    message: 'Too many requests. Try again later.',
+  },
 }));
 
 app.use(
@@ -32,5 +36,6 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/admin', adminRoutes);
 
 export default app;

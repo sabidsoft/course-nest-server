@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import type { Role } from '../generated/prisma/enums.js';
 import prisma from '../config/prisma.js';
 import { tokenCookieName, verifyToken } from '../utils/authToken.js';
 import { sendResponse } from '../utils/sendResponse.js';
@@ -41,4 +42,16 @@ export async function verifyAuth(
   } catch {
     return sendResponse(res, 500, 'Internal server error');
   }
+}
+
+export function allowRoles(...roles: Role[]) {
+  return (_req: Request, res: Response, next: NextFunction) => {
+    const user = res.locals.user;
+
+    if (!user || !roles.includes(user.role)) {
+      return sendResponse(res, 403, 'Access denied');
+    }
+
+    next();
+  };
 }
