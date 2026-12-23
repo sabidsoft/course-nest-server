@@ -1,4 +1,5 @@
 import express from 'express';
+import cookieParser from 'cookie-parser';
 import { rateLimit } from 'express-rate-limit';
 import authRoutes from './modules/auth/auth.route.js';
 import { sendResponse } from './utils/sendResponse.js';
@@ -11,13 +12,20 @@ app.use('/api', rateLimit({
   message: { success: false, message: 'Too many requests. Try again later.' },
 }));
 
-app.use('/api/auth', rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 10,
-  message: { success: false, message: 'Too many authentication attempts.' },
-}));
+app.use(
+  ['/api/auth/register', '/api/auth/login', '/api/auth/google'],
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    message: {
+      success: false,
+      message: 'Too many authentication attempts.',
+    },
+  })
+);
 
 app.use(express.json({ limit: '100kb' }));
+app.use(cookieParser());
 
 app.get('/api/health', (_req, res) => {
   return sendResponse(res, 200, 'CourseNest API is running');

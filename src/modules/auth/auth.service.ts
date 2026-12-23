@@ -1,7 +1,7 @@
 import * as argon2 from 'argon2';
 import prisma from '../../config/prisma.js';
 import { Prisma } from '../../generated/prisma/client.js';
-import type { RegisterInput } from './auth.validation.js';
+import type { RegisterInput, LoginInput } from './auth.validation.js';
 
 export async function registerUser(input: RegisterInput) {
   const passwordHash = await argon2.hash(input.password, {
@@ -33,4 +33,30 @@ export async function registerUser(input: RegisterInput) {
 
     throw error;
   }
+}
+
+export async function loginUser(input: LoginInput) {
+  const user = await prisma.user.findUnique({
+    where: { email: input.email },
+  });
+
+  if (!user || user.isBlocked || !user.passwordHash) {
+    return null;
+  }
+
+  const validPassword = await argon2.verify(
+    user.passwordHash,
+    input.password
+  );
+
+  if (!validPassword) {
+    return null;
+  }
+
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+  };
 }
