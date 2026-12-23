@@ -5,6 +5,9 @@ node_modules/
 dist/
 *.tsbuildinfo
 
+# Generated Prisma Client
+src/generated/prisma/
+
 # Environment variables and secrets
 .env
 .env.*
