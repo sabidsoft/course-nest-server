@@ -6,9 +6,12 @@ export const createCourseSchema = z.strictObject({
   title: z.string().trim().min(3).max(150),
   description: z.string().trim().min(10).max(5000),
   category: z.string().trim().min(2).max(80),
-  price: z.number().int().min(1).max(1000000),
+  price: z.number().int().min(10).max(500000),
   duration: z.string().trim().min(2).max(50),
-  imageUrl: z.url().refine((url) => /^https?:\/\//i.test(url)).nullable().optional(),
+  imageUrl: z.url()
+    .refine((url) => /^https?:\/\//i.test(url))
+    .nullable()
+    .optional(),
 });
 
 export const updateCourseSchema = createCourseSchema.partial()

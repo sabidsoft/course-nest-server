@@ -48,6 +48,7 @@ model Course {
 
 enum EnrollmentStatus {
   PENDING
+  CHECKOUT
   PAID
   COMPLETED
   CANCELLED
@@ -63,7 +64,32 @@ model Enrollment {
   course    Course           @relation(fields: [courseId], references: [id], onDelete: Restrict)
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
+  payments  Payment[]
 
   @@unique([studentId, courseId])
   @@index([courseId])
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REVIEW
+}
+
+model Payment {
+  id            String        @id @default(uuid()) @db.Uuid
+  enrollmentId  String        @db.Uuid
+  enrollment    Enrollment    @relation(fields: [enrollmentId], references: [id], onDelete: Restrict)
+  transactionId String        @unique @db.VarChar(30)
+  validationId  String?       @unique
+  sessionKey    String?
+  checkoutUrl   String?
+  amount        Int
+  currency      String        @default("BDT")
+  status        PaymentStatus @default(PENDING)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([enrollmentId])
 }
