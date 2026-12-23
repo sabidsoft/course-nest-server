@@ -4,6 +4,7 @@ import { rateLimit } from 'express-rate-limit';
 import authRoutes from './modules/auth/auth.route.js';
 import adminRoutes from './modules/admin/admin.route.js';
 import courseRoutes from './modules/course/course.route.js';
+import enrollmentRoutes from './modules/enrollment/enrollment.route.js';
 import { sendResponse } from './utils/sendResponse.js';
 
 const app = express();
@@ -30,5 +31,6 @@ app.get('/api/health', (_req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/courses', courseRoutes);
+app.use('/api/enrollments', enrollmentRoutes);
 
 export default app;

@@ -16,30 +16,54 @@ enum Role {
 }
 
 model User {
-  id           String   @id @default(uuid()) @db.Uuid
+  id           String       @id @default(uuid()) @db.Uuid
   name         String
-  email        String   @unique
+  email        String       @unique
   passwordHash String?
-  googleId     String?  @unique
-  role         Role     @default(STUDENT)
-  isBlocked    Boolean  @default(false)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  googleId     String?      @unique
+  role         Role         @default(STUDENT)
+  isBlocked    Boolean      @default(false)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
   courses      Course[]
+  enrollments  Enrollment[]
 }
 
 model Course {
-  id           String   @id @default(uuid()) @db.Uuid
+  id           String       @id @default(uuid()) @db.Uuid
   title        String
   description  String
   category     String
   price        Int
   duration     String
   imageUrl     String?
-  instructorId String   @db.Uuid
-  instructor   User     @relation(fields: [instructorId], references: [id])
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  instructorId String       @db.Uuid
+  instructor   User         @relation(fields: [instructorId], references: [id])
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  enrollments  Enrollment[]
 
   @@index([instructorId])
+}
+
+enum EnrollmentStatus {
+  PENDING
+  PAID
+  COMPLETED
+  CANCELLED
+}
+
+model Enrollment {
+  id        String           @id @default(uuid()) @db.Uuid
+  studentId String           @db.Uuid
+  courseId  String           @db.Uuid
+  amount    Int
+  status    EnrollmentStatus @default(PENDING)
+  student   User             @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  course    Course           @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@unique([studentId, courseId])
+  @@index([courseId])
 }

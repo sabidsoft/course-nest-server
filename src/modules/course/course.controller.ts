@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { Prisma } from '../../generated/prisma/client.js';
 import { sendResponse } from '../../utils/sendResponse.js';
 import {
   createCourseSchema,
@@ -113,7 +114,14 @@ export async function remove(req: Request, res: Response) {
     }
 
     return sendResponse(res, 200, 'Course deleted');
-  } catch {
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2003'
+    ) {
+      return sendResponse(res, 409, 'Cannot delete a course with enrollments');
+    }
+
     return sendResponse(res, 500, 'Internal server error');
   }
 }
