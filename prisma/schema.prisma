@@ -25,4 +25,21 @@ model User {
   isBlocked    Boolean  @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+  courses      Course[]
+}
+
+model Course {
+  id           String   @id @default(uuid()) @db.Uuid
+  title        String
+  description  String
+  category     String
+  price        Int
+  duration     String
+  imageUrl     String?
+  instructorId String   @db.Uuid
+  instructor   User     @relation(fields: [instructorId], references: [id])
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([instructorId])
 }
