@@ -5,8 +5,11 @@ import {
   startSSLSession,
   validateSSLPayment,
   querySSLPayment,
+  querySSLSession,
 } from '../../config/sslcommerz.js';
-import type { CheckoutInput } from './payment.validation.js';
+import type {
+  CheckoutInput,
+} from './payment.validation.js';
 
 type Customer = {
   id: string;
@@ -14,6 +17,52 @@ type Customer = {
   email: string;
 };
 
+// Handle Failed Payment
+async function failPayment(
+  id: string,
+  enrollmentId: string
+) {
+  return prisma.$transaction(async (tx) => {
+    const changed = await tx.payment.updateMany({
+      where: {
+        id,
+        enrollmentId,
+        status: 'PENDING',
+      },
+
+      data: {
+        status: 'FAILED',
+        checkoutUrl: null,
+      },
+    });
+
+    // Allow Student to Retry Payment
+    if (changed.count) {
+      const reopened = await tx.enrollment.updateMany({
+        where: {
+          id: enrollmentId,
+          status: 'CHECKOUT',
+        },
+
+        data: {
+          status: 'PENDING',
+        },
+      });
+
+      if (!reopened.count) {
+        throw new Error('Enrollment state mismatch');
+      }
+    }
+
+    const current = await tx.payment.findUniqueOrThrow({
+      where: { id },
+    });
+
+    return current.status;
+  });
+}
+
+// Create Checkout
 export async function createCheckout(
   input: CheckoutInput,
   student: Customer
@@ -25,26 +74,69 @@ export async function createCheckout(
       id: input.enrollmentId,
       studentId: student.id,
     },
-    include: { course: true },
+
+    include: {
+      course: true,
+    },
   });
 
   if (!enrollment) {
-    return { status: 404, message: 'Enrollment not found' };
+    return {
+      status: 404,
+      message: 'Enrollment not found',
+    };
   }
 
+  // Handle Existing Checkout
   if (enrollment.status === 'CHECKOUT') {
     const payment = await prisma.payment.findFirst({
       where: {
         enrollmentId: enrollment.id,
         status: 'PENDING',
       },
-      orderBy: { createdAt: 'desc' },
+
+      orderBy: {
+        createdAt: 'desc',
+      },
     });
 
-    if (payment?.checkoutUrl) {
+    if (!payment) {
+      return {
+        status: 409,
+        message: 'Check your payment history.',
+      };
+    }
+
+    // Verify Previous Payment
+    const status = await checkPayment(
+      payment.id,
+      student.id
+    );
+
+    if (status === 'PAID') {
+      return {
+        status: 409,
+        message: 'Already paid. Open My Enrollments.',
+      };
+    }
+
+    if (status === 'FAILED') {
+      return {
+        status: 409,
+        message:
+          'Previous attempt failed. You can start checkout again.',
+      };
+    }
+
+    // Resume Unattempted Checkout
+    if (
+      status === 'UNATTEMPTED' &&
+      payment.checkoutUrl
+    ) {
       return {
         status: 200,
         message: 'Checkout available',
+
         data: {
           paymentId: payment.id,
           checkoutUrl: payment.checkoutUrl,
@@ -54,18 +146,28 @@ export async function createCheckout(
 
     return {
       status: 409,
-      message: 'Payment is being processed; verify before retrying',
+      message:
+        'Payment is being processed; verify before retrying',
     };
   }
 
+  // Prevent Duplicate Payment
   if (enrollment.status !== 'PENDING') {
-    return { status: 409, message: 'Enrollment is not payable' };
+    return {
+      status: 409,
+      message: 'Enrollment is not payable',
+    };
   }
 
-  if (enrollment.amount < 10 || enrollment.amount > 500000) {
+  // Validate Amount
+  if (
+    enrollment.amount < 10 ||
+    enrollment.amount > 500000
+  ) {
     return {
       status: 400,
-      message: 'Payment amount must be between 10 and 500000 BDT',
+      message:
+        'Payment amount must be between 10 and 500000 BDT',
     };
   }
 
@@ -76,26 +178,34 @@ export async function createCheckout(
     };
   }
 
-  const payment = await prisma.$transaction(async (tx) => {
-    const locked = await tx.enrollment.updateMany({
-      where: {
-        id: enrollment.id,
-        studentId: student.id,
-        status: 'PENDING',
-      },
-      data: { status: 'CHECKOUT' },
-    });
+  // Create Payment and Lock Enrollment
+  const payment = await prisma.$transaction(
+    async (tx) => {
+      const locked = await tx.enrollment.updateMany({
+        where: {
+          id: enrollment.id,
+          studentId: student.id,
+          status: 'PENDING',
+        },
 
-    if (!locked.count) return null;
+        data: {
+          status: 'CHECKOUT',
+        },
+      });
 
-    return tx.payment.create({
-      data: {
-        enrollmentId: enrollment.id,
-        amount: enrollment.amount,
-        transactionId: randomBytes(12).toString('hex'),
-      },
-    });
-  });
+      if (!locked.count) {
+        return null;
+      }
+
+      return tx.payment.create({
+        data: {
+          enrollmentId: enrollment.id,
+          amount: enrollment.amount,
+          transactionId: randomBytes(12).toString('hex'),
+        },
+      });
+    }
+  );
 
   if (!payment) {
     return {
@@ -104,14 +214,24 @@ export async function createCheckout(
     };
   }
 
+  // Create SSLCommerz Session
   const result = await startSSLSession({
     total_amount: String(payment.amount),
     currency: payment.currency,
     tran_id: payment.transactionId,
-    success_url: serverUrl + '/api/payments/success',
-    fail_url: serverUrl + '/api/payments/fail',
-    cancel_url: serverUrl + '/api/payments/cancel',
-    ipn_url: serverUrl + '/api/payments/ipn',
+
+    success_url:
+      serverUrl + '/api/payments/success',
+
+    fail_url:
+      serverUrl + '/api/payments/fail',
+
+    cancel_url:
+      serverUrl + '/api/payments/cancel',
+
+    ipn_url:
+      serverUrl + '/api/payments/ipn',
+
     cus_name: student.name.slice(0, 50),
     cus_email: student.email,
     cus_phone: input.phone,
@@ -119,32 +239,24 @@ export async function createCheckout(
     cus_city: input.city,
     cus_postcode: input.postcode,
     cus_country: 'Bangladesh',
+
     shipping_method: 'NO',
-    product_name: enrollment.course.title.slice(0, 100),
+
+    product_name:
+      enrollment.course.title.slice(0, 100),
+
     product_category: 'Education',
     product_profile: 'non-physical-goods',
     num_of_item: '1',
   });
 
+  // Gateway Rejected Session
   if (
     result.status === 'FAILED' &&
     !result.sessionkey &&
     !result.GatewayPageURL
   ) {
-    await prisma.$transaction(async (tx) => {
-      await tx.payment.update({
-        where: { id: payment.id },
-        data: { status: 'FAILED' },
-      });
-
-      await tx.enrollment.updateMany({
-        where: {
-          id: enrollment.id,
-          status: 'CHECKOUT',
-        },
-        data: { status: 'PENDING' },
-      });
-    });
+    await failPayment(payment.id, enrollment.id);
 
     return {
       status: 502,
@@ -152,6 +264,7 @@ export async function createCheckout(
     };
   }
 
+  // Validate Gateway Response
   if (
     result.status !== 'SUCCESS' ||
     typeof result.GatewayPageURL !== 'string' ||
@@ -169,8 +282,12 @@ export async function createCheckout(
     throw new Error('Invalid gateway URL');
   }
 
+  // Save Checkout URL and Session Key
   await prisma.payment.update({
-    where: { id: payment.id },
+    where: {
+      id: payment.id,
+    },
+
     data: {
       checkoutUrl: url.href,
       sessionKey: result.sessionkey,
@@ -180,6 +297,7 @@ export async function createCheckout(
   return {
     status: 201,
     message: 'Checkout created',
+
     data: {
       paymentId: payment.id,
       checkoutUrl: url.href,
@@ -187,18 +305,24 @@ export async function createCheckout(
   };
 }
 
+// Confirm Payment
 export async function confirmPayment(
   transactionId: string,
   valId: string
 ) {
   const payment = await prisma.payment.findUnique({
-    where: { transactionId },
+    where: {
+      transactionId,
+    },
   });
 
-  if (!payment) return null;
+  if (!payment) {
+    return null;
+  }
 
   const result = await validateSSLPayment(valId);
 
+  // Verify Payment Details
   if (
     !['VALID', 'VALIDATED'].includes(result.status) ||
     result.tran_id !== payment.transactionId ||
@@ -210,27 +334,41 @@ export async function confirmPayment(
     return null;
   }
 
+  // Handle Risky Payment
   if (String(result.risk_level) !== '0') {
     await prisma.payment.updateMany({
       where: {
         id: payment.id,
         status: 'PENDING',
       },
+
       data: {
         status: 'REVIEW',
         validationId: valId,
       },
     });
 
-    return 'REVIEW';
+    const current = await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: payment.id,
+      },
+    });
+
+    return current.status === 'FAILED'
+      ? null
+      : current.status;
   }
 
+  // Confirm Payment and Enrollment Together
   return prisma.$transaction(async (tx) => {
     const updated = await tx.payment.updateMany({
       where: {
         id: payment.id,
-        status: { in: ['PENDING', 'REVIEW'] },
+        status: {
+          in: ['PENDING', 'REVIEW'],
+        },
       },
+
       data: {
         status: 'PAID',
         validationId: valId,
@@ -243,7 +381,10 @@ export async function confirmPayment(
           id: payment.enrollmentId,
           status: 'CHECKOUT',
         },
-        data: { status: 'PAID' },
+
+        data: {
+          status: 'PAID',
+        },
       });
 
       if (!enrollment.count) {
@@ -254,26 +395,38 @@ export async function confirmPayment(
     }
 
     const current = await tx.payment.findUnique({
-      where: { id: payment.id },
+      where: {
+        id: payment.id,
+      },
     });
 
-    return current?.status === 'PAID' ? 'PAID' : null;
+    return current?.status === 'PAID'
+      ? 'PAID'
+      : null;
   });
 }
 
-export async function verifyMyPayment(
+// Check Previous Payment
+async function checkPayment(
   paymentId: string,
   studentId: string
 ) {
+  // Check Payment Ownership
   const payment = await prisma.payment.findFirst({
     where: {
       id: paymentId,
-      enrollment: { studentId },
+
+      enrollment: {
+        studentId,
+      },
     },
   });
 
-  if (!payment) return null;
+  if (!payment) {
+    return null;
+  }
 
+  // Already Finalized
   if (
     payment.status === 'PAID' ||
     payment.status === 'FAILED'
@@ -281,6 +434,7 @@ export async function verifyMyPayment(
     return payment.status;
   }
 
+  // Check Transaction History
   const response = await querySSLPayment(
     payment.transactionId
   );
@@ -289,31 +443,127 @@ export async function verifyMyPayment(
     throw new Error('Gateway query failed');
   }
 
-  const transactions = Array.isArray(response.element)
-    ? response.element
-    : [];
+  const rows = response.element;
 
-  const valid = transactions.find(
-    (item) =>
-      ['VALID', 'VALIDATED'].includes(item.status) &&
-      item.tran_id === payment.transactionId &&
-      typeof item.val_id === 'string' &&
-      item.val_id.length > 0 &&
-      item.val_id.length <= 50
+  if (!Array.isArray(rows)) {
+    return payment.status;
+  }
+
+  const matches = rows.filter(
+    (row) => row.tran_id === payment.transactionId
   );
 
-  if (valid?.val_id) {
+  // Find Successful Transaction
+  const valid = matches.find((row) =>
+    ['VALID', 'VALIDATED'].includes(row.status)
+  );
+
+  if (valid) {
+    if (!valid.val_id) {
+      return payment.status;
+    }
+
     return (
-      await confirmPayment(
+      (await confirmPayment(
         payment.transactionId,
         valid.val_id
-      )
-    ) ?? 'PENDING';
+      )) ?? payment.status
+    );
+  }
+
+  // Do Not Retry Risky Payment
+  if (
+    !payment.sessionKey ||
+    payment.status === 'REVIEW'
+  ) {
+    return payment.status;
+  }
+
+  // Check SSLCommerz Session
+  const session = await querySSLSession(
+    payment.sessionKey
+  );
+
+  // Verify Session Details
+  if (
+    session.APIConnect !== 'DONE' ||
+    session.sessionkey !== payment.sessionKey ||
+    session.tran_id !== payment.transactionId ||
+    Number(session.amount) !== payment.amount ||
+    (session.currency ?? session.currency_type) !==
+      payment.currency
+  ) {
+    throw new Error(
+      'Gateway session could not be verified'
+    );
+  }
+
+  // Recover Successful Payment
+  if (
+    ['VALID', 'VALIDATED'].includes(session.status) &&
+    session.val_id
+  ) {
+    return (
+      (await confirmPayment(
+        payment.transactionId,
+        session.val_id
+      )) ?? payment.status
+    );
+  }
+
+  const failed = [
+    'FAILED',
+    'CANCELLED',
+    'EXPIRED',
+  ];
+
+  // Reject Inconsistent Transaction History
+  if (matches.length !== rows.length) {
+    return payment.status;
+  }
+
+  // Recover Failed Payment
+  if (
+    failed.includes(session.status) &&
+    matches.every((row) =>
+      failed.includes(row.status)
+    )
+  ) {
+    return failPayment(
+      payment.id,
+      payment.enrollmentId
+    );
+  }
+
+  // Resume Unattempted Payment
+  if (
+    session.status === 'UNATTEMPTED' &&
+    matches.every(
+      (row) => row.status === 'UNATTEMPTED'
+    )
+  ) {
+    return 'UNATTEMPTED';
   }
 
   return payment.status;
 }
 
+// Verify Student Payment
+export async function verifyMyPayment(
+  paymentId: string,
+  studentId: string
+) {
+  const status = await checkPayment(
+    paymentId,
+    studentId
+  );
+
+  return status === 'UNATTEMPTED'
+    ? 'PENDING'
+    : status;
+}
+
+// Admin Payment List
 export function listPayments() {
   return prisma.payment.findMany({
     select: {
@@ -323,12 +573,18 @@ export function listPayments() {
       currency: true,
       status: true,
       createdAt: true,
+
       enrollment: {
         select: {
           id: true,
+
           course: {
-            select: { id: true, title: true },
+            select: {
+              id: true,
+              title: true,
+            },
           },
+
           student: {
             select: {
               id: true,
@@ -339,6 +595,9 @@ export function listPayments() {
         },
       },
     },
-    orderBy: { createdAt: 'desc' },
+
+    orderBy: {
+      createdAt: 'desc',
+    },
   });
 }
